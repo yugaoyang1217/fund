@@ -1,0 +1,18 @@
+{
+  "name": "fund-analysis-platform",
+  "version": "1.0.0",
+  "description": "基金分析平台 - 支持实时数据和走势分析",
+  "main": "backend/server.js",
+  "scripts": {
+    "start": "cd backend && node server.js",
+    "dev": "cd backend && node server.js",
+    "build": "echo 'Build complete'",
+    "install-deps": "cd backend && npm install"
+  },
+  "keywords": ["fund", "analysis", "finance", "chart"],
+  "author": "",
+  "license": "MIT",
+  "engines": {
+    "node": ">=16.0.0"
+  }
+}

@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>基金分析平台 - 实时数据版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+        .nav-link { transition: all 0.3s ease; }
+        .card { transition: all 0.3s ease; }
+        .card:hover { transform: translateY(-2px); box-shadow: 0 10px 25px rgba(0,0,0,0.1); }
+        .fade-in { animation: fadeIn 0.5s ease-in; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .positive { color: #ef4444; }
+        .negative { color: #22c55e; }
+        .loading-spinner { display: inline-block; width: 20px; height: 20px; border: 3px solid rgba(255,255,255,.3); border-radius: 50%; border-top-color: #fff; animation: spin 1s ease-in-out infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="bg-gray-900 text-white min-h-screen">
+    <div id="root"></div>
+    <script>
+        const { useState, useEffect, useRef } = React;
+        
+        const API_BASE = window.location.origin + '/api';
+        
+        const API = {
+            async getFunds() {
+                const response = await fetch(`${API_BASE}/funds`);
+                if (!response.ok) throw new Error('获取基金列表失败');
+                return response.json();
+            },
+            
+            async addFund(fund) {
+                const response = await fetch(`${API_BASE}/funds`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(fund)
+                });
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.error || '添加基金失败');
+                }
+                return response.json();
+            },
+            
+            async updateFund(id, fund) {
+                const response = await fetch(`${API_BASE}/funds/${id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(fund)
+                });
+                if (!response.ok) throw new Error('更新基金失败');
+                return response.json();
+            },
+            
+            async deleteFund(id) {
+                const response = await fetch(`${API_BASE}/funds/${id}`, {
+                    method: 'DELETE'
+                });
+                if (!response.ok) throw new Error('删除基金失败');
+                return response.json();
+            },
+            
+            async searchFund(code) {
+                const response = await fetch(`${API_BASE}/funds/search/${code}`);
+                if (!response.ok) return null;
+                return response.json();
+            },
+            
+            async getFundData(code) {
+                const response = await fetch(`${API_BASE}/funds/data/${code}`);
+                if (!response.ok) throw new Error('获取基金数据失败');
+                return response.json();
+            },
+            
+            async refreshAllFunds() {
+                const response = await fetch(`${API_BASE}/funds/refresh`, {
+                    method: 'POST'
+                });
+                if (!response.ok) throw new Error('刷新数据失败');
+                return response.json();
+            },
+            
+            async getNasdaq100() {
+                const response = await fetch(`${API_BASE}/nasdaq100`);
+                if (!response.ok) throw new Error('获取纳斯达克100数据失败');
+                return response.json();
+            }
+        };
+        
+        function App() {
+            const [currentPage, setCurrentPage] = useState('management');
+            const [funds, setFunds] = useState([]);
+            const [isLoading, setIsLoading] = useState(true);
+            const [selectedFundId, setSelectedFundId] = useState(null);
+            const [isModalOpen, setIsModalOpen] = useState(false);
+            const [editingFund, setEditingFund] = useState(null);
+            const [formData, setFormData] = useState({
+                name: '', code: '', currentValue: '', changePercent: '', holdAmount: '', buyValue: ''
+            });
+            const [searchResults, setSearchResults] = useState([]);
+            const [isSearching, setIsSearching] = useState(false);
+            const [isRefreshing, setIsRefreshing] = useState(false);
+            const [message, setMessage] = useState('');
+            
+            useEffect(() => {
+                loadFunds();
+            }, []);
+            
+            const showMessage = (msg, duration = 3000) => {
+                setMessage(msg);
+                setTimeout(() => setMessage(''), duration);
+            };
+            
+            const loadFunds = async () => {
+                setIsLoading(true);
+                try {
+                    const data = await API.getFunds();
+                    setFunds(data);
+                    if (data.length > 0 && !selectedFundId) {
+                        setSelectedFundId(data[0].id);
+                    }
+                } catch (error) {
+                    console.error('加载基金失败:', error);
+                    showMessage('加载基金失败: ' + error.message);
+                } finally {
+                    setIsLoading(false);
+                }
+            };
+            
+            const handleSearch = async (code) => {
+                if (!code || code.length < 4) {
+                    setSearchResults([]);
+                    return;
+                }
+                setIsSearching(true);
+                try {
+                    const fund = await API.searchFund(code);
+                    if (fund) {
+                        setSearchResults([fund]);
+                    } else {
+                        setSearchResults([]);
+                    }
+                } catch (error) {
+                    console.error('搜索出错:', error);
+                    setSearchResults([]);
+                } finally {
+                    setIsSearching(false);
+                }
+            };
+            
+            const handleSelectFund = async (fund) => {
+                try {
+                    const realTimeData = await API.getFundData(fund.code);
+                    setFormData({
+                        name: fund.name,
+                        code: fund.code,
+                        currentValue: realTimeData.currentValue,
+                        changePercent: realTimeData.changePercent,
+                        holdAmount: '',
+                        buyValue: realTimeData.currentValue
+                    });
+                    setSearchResults([]);
+                } catch (error) {
+                    setFormData({
+                        name: fund.name,
+                        code: fund.code,
+                        currentValue: '',
+                        changePercent: '',
+                        holdAmount: '',
+                        buyValue: ''
+                    });
+                    setSearchResults([]);
+                }
+            };
+            
+            const handleOpenModal = (fund = null) => {
+                if (fund) {
+                    setEditingFund(fund);
+                    setFormData({
+                        name: fund.name,
+                        code: fund.code,
+                        currentValue: fund.currentValue?.toString() || '',
+                        changePercent: fund.changePercent?.toString() || '',
+                        holdAmount: fund.holdAmount?.toString() || '',
+                        buyValue: fund.buyValue?.toString() || ''
+                    });
+                } else {
+                    setEditingFund(null);
+                    setFormData({ name: '', code: '', currentValue: '', changePercent: '', holdAmount: '', buyValue: '' });
+                }
+                setIsModalOpen(true);
+            };
+            
+            const handleCloseModal = () => {
+                setIsModalOpen(false);
+                setEditingFund(null);
+                setFormData({ name: '', code: '', currentValue: '', changePercent: '', holdAmount: '', buyValue: '' });
+                setSearchResults([]);
+            };
+            
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                try {
+                    const fundData = {
+                        name: formData.name,
+                        code: formData.code,
+                        currentValue: parseFloat(formData.currentValue) || 0,
+                        changePercent: parseFloat(formData.changePercent) || 0,
+                        holdAmount: parseFloat(formData.holdAmount) || 0,
+                        buyValue: parseFloat(formData.buyValue) || 0
+                    };
+                    
+                    if (editingFund) {
+                        await API.updateFund(editingFund.id, fundData);
+                        showMessage('基金更新成功！');
+                    } else {
+                        await API.addFund(fundData);
+                        showMessage('基金添加成功！');
+                    }
+                    
+                    handleCloseModal();
+                    await loadFunds();
+                } catch (error) {
+                    showMessage('操作失败: ' + error.message);
+                }
+            };
+            
+            const handleDelete = async (id) => {
+                if (confirm('确定要删除这个基金吗？')) {
+                    try {
+                        await API.deleteFund(id);
+                        showMessage('基金删除成功！');
+                        await loadFunds();
+                    } catch (error) {
+                        showMessage('删除失败: ' + error.message);
+                    }
+                }
+            };
+            
+            const handleRefreshAll = async () => {
+                setIsRefreshing(true);
+                try {
+                    const result = await API.refreshAllFunds();
+                    setFunds(result.funds);
+                    showMessage(result.message);
+                } catch (error) {
+                    showMessage('刷新失败: ' + error.message);
+                } finally {
+                    setIsRefreshing(false);
+                }
+            };
+            
+            const calculateMetrics = (fund) => {
+                const currentValue = parseFloat(fund.currentValue) || 0;
+                const holdAmount = parseFloat(fund.holdAmount) || 0;
+                const buyValue = parseFloat(fund.buyValue) || 1;
+                
+                const currentMarketValue = holdAmount > 0 && buyValue > 0 
+                    ? (holdAmount / buyValue) * currentValue 
+                    : 0;
+                const totalReturn = currentMarketValue - holdAmount;
+                const returnRate = holdAmount > 0 && currentMarketValue > 0 
+                    ? ((currentMarketValue - holdAmount) / holdAmount * 100) 
+                    : 0;
+                
+                return { currentMarketValue, totalReturn, returnRate };
+            };
+            
+            const FundManagement = () => {
+                return React.createElement('div', { className: 'space-y-6 fade-in' },
+                    React.createElement('div', { className: 'flex justify-between items-center' },
+                        React.createElement('h2', { className: 'text-2xl font-bold' }, '基金管理'),
+                        React.createElement('div', { className: 'flex gap-3' },
+                            React.createElement('button', {
+                                onClick: handleRefreshAll,
+                                disabled: isRefreshing,
+                                className: 'bg-green-600 hover:bg-green-700 px-4 py-2 rounded-lg font-medium transition disabled:opacity-50'
+                            }, isRefreshing ? '刷新中...' : '🔄 刷新数据'),
+                            React.createElement('button', {
+                                onClick: () => handleOpenModal(),
+                                className: 'bg-cyan-500 hover:bg-cyan-600 px-6 py-2 rounded-lg font-medium transition'
+                            }, '+ 添加基金')
+                        )
+                    ),
+                    
+                    message && React.createElement('div', { className: 'bg-green-900 border border-green-600 text-green-200 px-4 py-3 rounded-lg' }, message),
+                    
+                    isLoading 
+                        ? React.createElement('div', { className: 'text-center py-12' },
+                            React.createElement('div', { className: 'loading-spinner mx-auto mb-4' }),
+                            React.createElement('p', null, '加载中...')
+                          )
+                        : funds.length === 0 
+                            ? React.createElement('div', { className: 'text-center py-12 bg-gray-800 rounded-lg' },
+                                React.createElement('p', { className: 'text-gray-400 mb-4' }, '暂无基金数据'),
+                                React.createElement('button', {
+                                    onClick: () => handleOpenModal(),
+                                    className: 'bg-cyan-500 hover:bg-cyan-600 px-6 py-2 rounded-lg font-medium'
+                                }, '添加您的第一只基金')
+                              )
+                            : React.createElement('div', { className: 'grid md:grid-cols-2 lg:grid-cols-3 gap-6' },
+                                funds.map((fund) => {
+                                    const { currentMarketValue, totalReturn, returnRate } = calculateMetrics(fund);
+                                    return React.createElement('div', { key: fund.id, className: 'card bg-gray-800 rounded-xl p-6' },
+                                        React.createElement('div', { className: 'flex justify-between items-start mb-4' },
+                                            React.createElement('div', null,
+                                                React.createElement('h3', { className: 'text-lg font-semibold' }, fund.name),
+                                                React.createElement('p', { className: 'text-sm text-gray-400' }, fund.code)
+                                            ),
+                                            React.createElement('div', { className: 'flex gap-2' },
+                                                React.createElement('button', {
+                                                    onClick: () => handleOpenModal(fund),
+                                                    className: 'text-cyan-400 hover:text-cyan-300 text-sm'
+                                                }, '编辑'),
+                                                React.createElement('button', {
+                                                    onClick: () => handleDelete(fund.id),
+                                                    className: 'text-red-400 hover:text-red-300 text-sm'
+                                                }, '删除')
+                                            )
+                                        ),
+                                        React.createElement('div', { className: 'space-y-3' },
+                                            React.createElement('div', { className: 'flex justify-between items-center py-2 border-b border-gray-700' },
+                                                React.createElement('span', { className: 'text-gray-400' }, '当前净值'),
+                                                React.createElement('span', { className: 'font-medium' }, parseFloat(fund.currentValue).toFixed(3))
+                                            ),
+                                            React.createElement('div', { className: 'flex justify-between items-center py-2 border-b border-gray-700' },
+                                                React.createElement('span', { className: 'text-gray-400' }, '持有金额'),
+                                                React.createElement('span', { className: 'font-medium' }, '¥' + parseFloat(fund.holdAmount).toLocaleString())
+                                            ),
+                                            React.createElement('div', { className: 'flex justify-between items-center py-2 border-b border-gray-700' },
+                                                React.createElement('span', { className: 'text-gray-400' }, '当前市值'),
+                                                React.createElement('span', { className: 'font-medium' }, '¥' + currentMarketValue.toFixed(2))
+                                            ),
+                                            React.createElement('div', { className: 'flex justify-between items-center py-2 border-b border-gray-700' },
+                                                React.createElement('span', { className: 'text-gray-400' }, '累计收益'),
+                                                React.createElement('span', { className: 'font-medium ' + (totalReturn >= 0 ? 'positive' : 'negative') },
+                                                    (totalReturn >= 0 ? '+' : '') + '¥' + totalReturn.toFixed(2))
+                                            ),
+                                            React.createElement('div', { className: 'flex justify-between items-center py-2' },
+                                                React.createElement('span', { className: 'text-gray-400' }, '持有收益率'),
+                                                React.createElement('span', { className: 'font-medium ' + (returnRate >= 0 ? 'positive' : 'negative') },
+                                                    (returnRate >= 0 ? '+' : '') + returnRate.toFixed(2) + '%')
+                                            )
+                                        )
+                                    );
+                                })
+                              )
+                );
+            };
+            
+            const FundAnalysis = () => {
+                const chartInstanceRef = useRef(null);
+                const pieChartInstanceRef = useRef(null);
+                const chartRef = useRef(null);
+                const pieChartRef = useRef(null);
+                const [analysisFundId, setAnalysisFundId] = useState(null);
+                
+                // 初始化 analysisFundId
+                useEffect(() => {
+                    if (funds.length > 0 && !analysisFundId) {
+                        setAnalysisFundId(funds[0].id);
+                    }
+                }, [funds]);
+                
+                const selectedFund = funds.find(f => f.id === analysisFundId);
+                const { currentMarketValue, totalReturn, returnRate } = selectedFund ? calculateMetrics(selectedFund) : { currentMarketValue: 0, totalReturn: 0, returnRate: 0 };
+                
+                useEffect(() => {
+                    if (currentPage === 'analysis' && selectedFund && chartRef.current && pieChartRef.current) {
+                        renderCharts();
+                    }
+                    return () => {
+                        if (chartInstanceRef.current) {
+                            chartInstanceRef.current.destroy();
+                        }
+                        if (pieChartInstanceRef.current) {
+                            pieChartInstanceRef.current.destroy();
+                        }
+                    };
+                }, [currentPage, selectedFund]);
+                
+                const renderCharts = async () => {
+                    if (chartInstanceRef.current) chartInstanceRef.current.destroy();
+                    if (pieChartInstanceRef.current) pieChartInstanceRef.current.destroy();
+                    
+                    const ctx = chartRef.current;
+                    const pieCtx = pieChartRef.current;
+                    
+                    if (!ctx || !pieCtx) return;
+                    
+                    let historyData = [];
+                    let labels = [];
+                    
+                    if (selectedFund) {
+                        try {
+                            const realTimeData = await API.getFundData(selectedFund.code);
+                            labels = realTimeData.history.map(h => h.date);
+                            historyData = realTimeData.history.map(h => h.value);
+                        } catch (error) {
+                            let baseValue = parseFloat(selectedFund?.currentValue) || 2.5;
+                            const baseDate = new Date();
+                            baseDate.setMonth(baseDate.getMonth() - 6);
+                            for (let i = 0; i < 30; i++) {
+                                const date = new Date(baseDate);
+                                date.setDate(date.getDate() + i);
+                                labels.push((date.getMonth() + 1) + '/' + date.getDate());
+                                historyData.push(baseValue + (Math.random() - 0.5) * 0.2);
+                            }
+                        }
+                    }
+                    
+                    const newChart = new Chart(ctx, {
+                        type: 'line',
+                        data: {
+                            labels: labels,
+                            datasets: [{
+                                label: '净值走势',
+                                data: historyData,
+                                borderColor: '#06b6d4',
+                                backgroundColor: 'rgba(6, 182, 212, 0.1)',
+                                fill: true,
+                                tension: 0.4
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: { display: false }
+                            },
+                            scales: {
+                                x: { grid: { color: 'rgba(255,255,255,0.1)' }, ticks: { color: '#9ca3af' } },
+                                y: { grid: { color: 'rgba(255,255,255,0.1)' }, ticks: { color: '#9ca3af' } }
+                            }
+                        }
+                    });
+                    
+                    const newPieChart = new Chart(pieCtx, {
+                        type: 'doughnut',
+                        data: {
+                            labels: ['持有金额', '累计收益'],
+                            datasets: [{
+                                data: [parseFloat(selectedFund?.holdAmount) || 1, Math.abs(totalReturn)],
+                                backgroundColor: ['#06b6d4', totalReturn >= 0 ? '#ef4444' : '#22c55e'],
+                                borderWidth: 0
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: { position: 'bottom', labels: { color: '#fff' } }
+                            }
+                        }
+                    });
+                    
+                    chartInstanceRef.current = newChart;
+                    pieChartInstanceRef.current = newPieChart;
+                };
+                
+                return React.createElement('div', { className: 'space-y-6 fade-in' },
+                    React.createElement('div', { className: 'flex justify-between items-center' },
+                        React.createElement('h2', { className: 'text-2xl font-bold' }, '走势分析'),
+                        funds.length > 0 && React.createElement('select', {
+                            value: analysisFundId || '',
+                            onChange: (e) => setAnalysisFundId(parseInt(e.target.value)),
+                            className: 'bg-gray-700 border border-gray-600 text-white px-4 py-2 rounded-lg focus:outline-none focus:ring-2 focus:ring-cyan-500'
+                        },
+                            funds.map(fund => 
+                                React.createElement('option', { key: fund.id, value: fund.id }, 
+                                    fund.name + ' (' + fund.code + ')'
+                                )
+                            )
+                        )
+                    ),
+                    
+                    selectedFund 
+                        ? React.createElement(React.Fragment, null,
+                            React.createElement('div', { className: 'grid md:grid-cols-4 gap-4' },
+                                React.createElement('div', { className: 'bg-gray-800 rounded-lg p-4' },
+                                    React.createElement('p', { className: 'text-gray-400 text-sm' }, '当前净值'),
+                                    React.createElement('p', { className: 'text-2xl font-bold mt-1' }, parseFloat(selectedFund.currentValue).toFixed(3))
+                                ),
+                                React.createElement('div', { className: 'bg-gray-800 rounded-lg p-4' },
+                                    React.createElement('p', { className: 'text-gray-400 text-sm' }, '持有金额'),
+                                    React.createElement('p', { className: 'text-2xl font-bold mt-1' }, '¥' + parseFloat(selectedFund.holdAmount).toLocaleString())
+                                ),
+                                React.createElement('div', { className: 'bg-gray-800 rounded-lg p-4' },
+                                    React.createElement('p', { className: 'text-gray-400 text-sm' }, '当前市值'),
+                                    React.createElement('p', { className: 'text-2xl font-bold mt-1' }, '¥' + currentMarketValue.toFixed(2))
+                                ),
+                                React.createElement('div', { className: 'bg-gray-800 rounded-lg p-4' },
+                                    React.createElement('p', { className: 'text-gray-400 text-sm' }, '累计收益'),
+                                    React.createElement('p', { className: 'text-2xl font-bold mt-1 ' + (totalReturn >= 0 ? 'positive' : 'negative') },
+                                        (totalReturn >= 0 ? '+' : '') + '¥' + totalReturn.toFixed(2))
+                                )
+                            ),
+                            React.createElement('div', { className: 'bg-gray-800 rounded-lg p-6' },
+                                React.createElement('h3', { className: 'text-lg font-semibold mb-4' }, '净值走势'),
+                                React.createElement('div', { className: 'h-64' },
+                                    React.createElement('canvas', { ref: chartRef, id: 'fundChart' })
+                                )
+                            ),
+                            React.createElement('div', { className: 'grid md:grid-cols-2 gap-6' },
+                                React.createElement('div', { className: 'bg-gray-800 rounded-lg p-6' },
+                                    React.createElement('h3', { className: 'text-lg font-semibold mb-4' }, '资产配置'),
+                                    React.createElement('div', { className: 'h-64' },
+                                        React.createElement('canvas', { ref: pieChartRef, id: 'allocationChart' })
+                                    )
+                                ),
+                                React.createElement('div', { className: 'bg-gray-800 rounded-lg p-6' },
+                                    React.createElement('h3', { className: 'text-lg font-semibold mb-4' }, '收益明细'),
+                                    React.createElement('div', { className: 'space-y-4' },
+                                        React.createElement('div', { className: 'flex justify-between items-center' },
+                                            React.createElement('span', { className: 'text-gray-400' }, '持有收益率'),
+                                            React.createElement('span', { className: 'text-xl font-bold ' + (returnRate >= 0 ? 'positive' : 'negative') },
+                                                (returnRate >= 0 ? '+' : '') + returnRate.toFixed(2) + '%')
+                                        ),
+                                        React.createElement('div', { className: 'flex justify-between items-center' },
+                                            React.createElement('span', { className: 'text-gray-400' }, '持有时间'),
+                                            React.createElement('span', { className: 'text-xl' }, '--')
+                                        ),
+                                        React.createElement('div', { className: 'flex justify-between items-center' },
+                                            React.createElement('span', { className: 'text-gray-400' }, '持有份额'),
+                                            React.createElement('span', { className: 'text-xl' },
+                                                selectedFund.buyValue > 0 
+                                                    ? (selectedFund.holdAmount / selectedFund.buyValue).toFixed(2)
+                                                    : '--')
+                                        )
+                                    )
+                                )
+                            )
+                          )
+                        : React.createElement('div', { className: 'text-center py-12 bg-gray-800 rounded-lg' },
+                            React.createElement('p', { className: 'text-gray-400' }, '请先添加基金')
+                          )
+                );
+            };
+            
+            const NasdaqAnalysis = () => {
+                const peChartRef = useRef(null);
+                const pePieChartRef = useRef(null);
+                const peChartInstanceRef = useRef(null);
+                const pePieChartInstanceRef = useRef(null);
+                const [nasdaqData, setNasdaqData] = useState(null);
+                
+                useEffect(() => {
+                    if (currentPage === 'nasdaq') {
+                        loadNasdaqData();
+                    }
+                    return () => {
+                        if (peChartInstanceRef.current) peChartInstanceRef.current.destroy();
+                        if (pePieChartInstanceRef.current) pePieChartInstanceRef.current.destroy();
+                    };
+                }, [currentPage]);
+                
+                const loadNasdaqData = async () => {
+                    try {
+                        const data = await API.getNasdaq100();
+                        setNasdaqData(data);
+                        setTimeout(() => renderPeCharts(data), 100);
+                    } catch (error) {
+                        console.error('加载纳斯达克数据失败:', error);
+                    }
+                };
+                
+                const renderPeCharts = (data) => {
+                    if (!data || !peChartRef.current || !pePieChartRef.current) return;
+                    
+                    if (peChartInstanceRef.current) peChartInstanceRef.current.destroy();
+                    if (pePieChartInstanceRef.current) pePieChartInstanceRef.current.destroy();
+                    
+                    const ctx = peChartRef.current;
+                    const pieCtx = pePieChartRef.current;
+                    
+                    const newPeChart = new Chart(ctx, {
+                        type: 'line',
+                        data: {
+                            labels: data.labels,
+                            datasets: [{
+                                label: 'PE值走势',
+                                data: data.peData,
+                                borderColor: '#f59e0b',
+                                backgroundColor: 'rgba(245, 158, 11, 0.1)',
+                                fill: true,
+                                tension: 0.4
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: { display: false }
+                            },
+                            scales: {
+                                x: { grid: { color: 'rgba(255,255,255,0.1)' }, ticks: { color: '#9ca3af' } },
+                                y: { 
+                                    grid: { color: 'rgba(255,255,255,0.1)' }, 
+                                    ticks: { color: '#9ca3af' },
+                                    min: 15,
+                                    max: 40
+                                }
+                            }
+                        }
+                    });
+                    
+                    const avgPE = parseFloat(data.avgPE);
+                    const currentPE = parseFloat(data.currentPE);
+                    
+                    const newPePieChart = new Chart(pieCtx, {
+                        type: 'doughnut',
+                        data: {
+                            labels: ['当前PE', '历史平均PE', 'PE差值'],
+                            datasets: [{
+                                data: [currentPE, avgPE, Math.abs(currentPE - avgPE)],
+                                backgroundColor: ['#f59e0b', '#06b6d4', '#8b5cf6'],
+                                borderWidth: 0
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: { position: 'bottom', labels: { color: '#fff' } }
+                            }
+                        }
+                    });
+                    
+                    peChartInstanceRef.current = newPeChart;
+                    pePieChartInstanceRef.current = newPePieChart;
+                };
+                
+                return React.createElement('div', { className: 'space-y-6 fade-in' },
+                    React.createElement('h2', { className: 'text-2xl font-bold' }, '纳斯达克100 PE分析'),
+                    
+                    nasdaqData 
+                        ? React.createElement(React.Fragment, null,
+                            React.createElement('div', { className: 'grid md:grid-cols-3 gap-4' },
+                                React.createElement('div', { className: 'bg-gray-800 rounded-lg p-6' },
+                                    React.createElement('p', { className: 'text-gray-400 text-sm' }, '当前PE'),
+                                    React.createElement('p', { className: 'text-3xl font-bold text-yellow-500 mt-1' }, nasdaqData.currentPE)
+                                ),
+                                React.createElement('div', { className: 'bg-gray-800 rounded-lg p-6' },
+                                    React.createElement('p', { className: 'text-gray-400 text-sm' }, '历史平均PE'),
+                                    React.createElement('p', { className: 'text-3xl font-bold text-cyan-500 mt-1' }, nasdaqData.avgPE)
+                                ),
+                                React.createElement('div', { className: 'bg-gray-800 rounded-lg p-6' },
+                                    React.createElement('p', { className: 'text-gray-400 text-sm' }, 'PE百分位'),
+                                    React.createElement('p', { className: 'text-3xl font-bold text-purple-500 mt-1' }, nasdaqData.percentile + '%')
+                                )
+                            ),
+                            React.createElement('div', { className: 'bg-gray-800 rounded-lg p-6' },
+                                React.createElement('h3', { className: 'text-lg font-semibold mb-4' }, 'PE历史走势'),
+                                React.createElement('div', { className: 'h-64' },
+                                    React.createElement('canvas', { ref: peChartRef, id: 'peChart' })
+                                )
+                            ),
+                            React.createElement('div', { className: 'bg-gray-800 rounded-lg p-6' },
+                                React.createElement('h3', { className: 'text-lg font-semibold mb-4' }, 'PE分布分析'),
+                                React.createElement('div', { className: 'h-64' },
+                                    React.createElement('canvas', { ref: pePieChartRef, id: 'peDistributionChart' })
+                                )
+                            ),
+                            React.createElement('div', { className: 'bg-gray-800 rounded-lg p-6' },
+                                React.createElement('h3', { className: 'text-lg font-semibold mb-4' }, 'PE分析说明'),
+                                React.createElement('div', { className: 'space-y-3 text-gray-300' },
+                                    React.createElement('p', null, '• ', React.createElement('strong', null, '当前PE'), ': 纳斯达克100指数当前的市盈率'),
+                                    React.createElement('p', null, '• ', React.createElement('strong', null, '历史平均PE'), ': 过去1年PE的平均值'),
+                                    React.createElement('p', null, '• ', React.createElement('strong', null, 'PE百分位'), ': 当前PE在过去1年中的位置'),
+                                    React.createElement('p', null, '• ', React.createElement('strong', null, '分析建议'), ': PE百分位在50%以上表示估值偏贵')
+                                )
+                            )
+                          )
+                        : React.createElement('div', { className: 'text-center py-12' },
+                            React.createElement('div', { className: 'loading-spinner mx-auto mb-4' }),
+                            React.createElement('p', null, '加载中...')
+                          )
+                );
+            };
+            
+            return React.createElement('div', null,
+                React.createElement('nav', { className: 'bg-gray-800 border-b border-gray-700 sticky top-0 z-50' },
+                    React.createElement('div', { className: 'max-w-7xl mx-auto px-4' },
+                        React.createElement('div', { className: 'flex items-center justify-between h-16' },
+                            React.createElement('h1', { className: 'text-xl font-bold' }, '📈 基金分析平台'),
+                            React.createElement('div', { className: 'flex space-x-4' },
+                                React.createElement('button', {
+                                    onClick: () => setCurrentPage('management'),
+                                    className: 'nav-link px-4 py-2 rounded-md text-sm font-medium ' + 
+                                        (currentPage === 'management' ? 'bg-cyan-500 text-white' : 'text-gray-300 hover:bg-gray-700')
+                                }, '基金管理'),
+                                React.createElement('button', {
+                                    onClick: () => setCurrentPage('analysis'),
+                                    className: 'nav-link px-4 py-2 rounded-md text-sm font-medium ' + 
+                                        (currentPage === 'analysis' ? 'bg-cyan-500 text-white' : 'text-gray-300 hover:bg-gray-700')
+                                }, '走势分析'),
+                                React.createElement('button', {
+                                    onClick: () => setCurrentPage('nasdaq'),
+                                    className: 'nav-link px-4 py-2 rounded-md text-sm font-medium ' + 
+                                        (currentPage === 'nasdaq' ? 'bg-cyan-500 text-white' : 'text-gray-300 hover:bg-gray-700')
+                                }, '纳斯达克100')
+                            )
+                        )
+                    )
+                ),
+                
+                React.createElement('main', { className: 'max-w-7xl mx-auto px-4 py-8' },
+                    currentPage === 'management' && React.createElement(FundManagement),
+                    currentPage === 'analysis' && React.createElement(FundAnalysis),
+                    currentPage === 'nasdaq' && React.createElement(NasdaqAnalysis)
+                ),
+                
+                isModalOpen && React.createElement('div', { className: 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4' },
+                    React.createElement('div', { className: 'bg-gray-800 rounded-lg p-6 w-full max-w-md' },
+                        React.createElement('h3', { className: 'text-xl font-bold mb-4' }, editingFund ? '编辑基金' : '添加基金'),
+                        React.createElement('form', { onSubmit: handleSubmit, className: 'space-y-4' },
+                            !editingFund && React.createElement(React.Fragment, null,
+                                React.createElement('div', null,
+                                    React.createElement('label', { className: 'block text-sm text-gray-400 mb-1' }, '基金代码'),
+                                    React.createElement('input', {
+                                        type: 'text',
+                                        value: formData.code,
+                                        onChange: (e) => {
+                                            setFormData({...formData, code: e.target.value});
+                                            handleSearch(e.target.value);
+                                        },
+                                        placeholder: '输入基金代码（如 005827）',
+                                        className: 'w-full bg-gray-700 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500',
+                                        required: true
+                                    }),
+                                    isSearching && React.createElement('p', { className: 'text-sm text-gray-400 mt-1' }, '搜索中...'),
+                                    searchResults.length > 0 && React.createElement('div', { className: 'mt-2 bg-gray-700 rounded overflow-hidden' },
+                                        searchResults.map((fund, idx) => React.createElement('div', {
+                                            key: idx,
+                                            onClick: () => handleSelectFund(fund),
+                                            className: 'p-3 hover:bg-gray-600 cursor-pointer border-b border-gray-600 last:border-0'
+                                        },
+                                            React.createElement('p', { className: 'font-medium' }, fund.name),
+                                            React.createElement('p', { className: 'text-sm text-gray-400' }, fund.code + ' - ' + fund.type)
+                                        ))
+                                    )
+                                )
+                            ),
+                            React.createElement('div', null,
+                                React.createElement('label', { className: 'block text-sm text-gray-400 mb-1' }, '基金名称'),
+                                React.createElement('input', {
+                                    type: 'text',
+                                    value: formData.name,
+                                    onChange: (e) => setFormData({...formData, name: e.target.value}),
+                                    placeholder: '基金名称',
+                                    className: 'w-full bg-gray-700 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500',
+                                    required: true
+                                })
+                            ),
+                            React.createElement('div', { className: 'grid grid-cols-2 gap-4' },
+                                React.createElement('div', null,
+                                    React.createElement('label', { className: 'block text-sm text-gray-400 mb-1' }, '当前净值'),
+                                    React.createElement('input', {
+                                        type: 'number',
+                                        step: '0.001',
+                                        value: formData.currentValue,
+                                        onChange: (e) => setFormData({...formData, currentValue: e.target.value}),
+                                        placeholder: '1.000',
+                                        className: 'w-full bg-gray-700 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500',
+                                        required: true
+                                    })
+                                ),
+                                React.createElement('div', null,
+                                    React.createElement('label', { className: 'block text-sm text-gray-400 mb-1' }, '涨跌幅(%)'),
+                                    React.createElement('input', {
+                                        type: 'number',
+                                        step: '0.01',
+                                        value: formData.changePercent,
+                                        onChange: (e) => setFormData({...formData, changePercent: e.target.value}),
+                                        placeholder: '0.00',
+                                        className: 'w-full bg-gray-700 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500'
+                                    })
+                                )
+                            ),
+                            React.createElement('div', { className: 'grid grid-cols-2 gap-4' },
+                                React.createElement('div', null,
+                                    React.createElement('label', { className: 'block text-sm text-gray-400 mb-1' }, '持有金额(元)'),
+                                    React.createElement('input', {
+                                        type: 'number',
+                                        step: '0.01',
+                                        value: formData.holdAmount,
+                                        onChange: (e) => setFormData({...formData, holdAmount: e.target.value}),
+                                        placeholder: '10000',
+                                        className: 'w-full bg-gray-700 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500'
+                                    })
+                                ),
+                                React.createElement('div', null,
+                                    React.createElement('label', { className: 'block text-sm text-gray-400 mb-1' }, '买入净值'),
+                                    React.createElement('input', {
+                                        type: 'number',
+                                        step: '0.001',
+                                        value: formData.buyValue,
+                                        onChange: (e) => setFormData({...formData, buyValue: e.target.value}),
+                                        placeholder: '1.000',
+                                        className: 'w-full bg-gray-700 rounded px-4 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500'
+                                    })
+                                )
+                            ),
+                            React.createElement('div', { className: 'flex gap-3 mt-6' },
+                                React.createElement('button', {
+                                    type: 'submit',
+                                    className: 'flex-1 bg-cyan-500 hover:bg-cyan-600 py-2 rounded font-medium transition'
+                                }, editingFund ? '更新' : '添加'),
+                                React.createElement('button', {
+                                    type: 'button',
+                                    onClick: handleCloseModal,
+                                    className: 'flex-1 bg-gray-600 hover:bg-gray-700 py-2 rounded font-medium transition'
+                                }, '取消')
+                            )
+                        )
+                    )
+                )
+            );
+        }
+        
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(React.createElement(App));
+    </script>
+</body>
+</html>

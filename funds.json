@@ -1,0 +1,35 @@
+[
+  {
+    "id": 1780208983034,
+    "name": "易方达全球精选混合A",
+    "code": "012920",
+    "currentValue": "4.455",
+    "changePercent": "0.33",
+    "holdAmount": 700,
+    "buyValue": 3.661,
+    "createdAt": "2026-05-31T06:29:43.034Z",
+    "updatedAt": "2026-05-31T07:12:15.716Z"
+  },
+  {
+    "id": 1780211482053,
+    "name": "博时标普500ETF联接A",
+    "code": "050025",
+    "currentValue": "5.550",
+    "changePercent": "0.02",
+    "holdAmount": 600,
+    "buyValue": 5.27,
+    "createdAt": "2026-05-31T07:11:22.053Z",
+    "updatedAt": "2026-05-31T07:12:16.217Z"
+  },
+  {
+    "id": 1780211601804,
+    "name": "国泰纳斯达克100指数",
+    "code": "160213",
+    "currentValue": 4.609,
+    "changePercent": 2.24,
+    "holdAmount": 1000,
+    "buyValue": 4.5078,
+    "createdAt": "2026-05-31T07:13:21.804Z",
+    "updatedAt": "2026-05-31T07:13:21.804Z"
+  }
+]
